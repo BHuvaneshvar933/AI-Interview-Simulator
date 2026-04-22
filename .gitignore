@@ -1,0 +1,19 @@
+## dependencies
+**/node_modules/
+
+## dotenv
+**/.env
+**/.env.*
+!**/.env.example
+
+## logs
+**/logs/
+*.log
+
+## OS
+.DS_Store
+Thumbs.db
+
+## editors
+.vscode/
+.idea/
