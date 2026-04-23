@@ -47,6 +47,35 @@ const extractFirstJsonObject = (text) => {
   return null;
 };
 
+const topicStyle = (topic, difficulty) => {
+  const t = String(topic || "").toUpperCase();
+  const d = String(difficulty || "easy").toLowerCase();
+
+  if (t === "DSA") {
+    return `Ask a DSA coding problem.
+Include inputs/outputs and 1-3 constraints.
+Difficulty guidance: easy=basic data structures/loops, medium=hashing/two pointers/trees basics, hard=DP/graphs/advanced.`;
+  }
+  if (t === "DBMS") {
+    return `Ask a DBMS question (SQL, indexing, normalization, transactions, isolation, query planning).
+If difficulty is ${d}, tune depth accordingly.`;
+  }
+  if (t === "OS") {
+    return `Ask an OS question (process vs thread, scheduling, memory, paging, deadlocks, concurrency).
+If difficulty is ${d}, tune depth accordingly.`;
+  }
+  if (t === "SYSTEM_DESIGN") {
+    return `Ask a system design question.
+Require the candidate to cover requirements, high-level components, data model, scalability and tradeoffs.
+Keep it bounded for ${d}.`;
+  }
+  if (t === "HR") {
+    return `Ask a behavioral question.
+It must be answerable with STAR; include a follow-up probe in the same question only if needed.`;
+  }
+  return `Ask a question for the topic ${t} at ${d} difficulty.`;
+};
+
 const callOllama = async (prompt) => {
   const base = getEnv("OLLAMA_URL", defaultOllamaBaseUrl).replace(/\/$/, "");
   const model = getEnv("OLLAMA_MODEL", "phi");
@@ -140,7 +169,7 @@ export const generateQuestion = async ({ role, topic, difficulty, mode }) => {
   const prompt = `
 You are a strict interview question generator.
 
-Generate ONE concise interview question.
+Generate ONE interview question.
 
 Context:
 - Role: ${role}
@@ -148,18 +177,61 @@ Context:
 - Topic: ${topic}
 - Difficulty: ${difficulty}
 
+Topic guidance:
+${topicStyle(topic, difficulty)}
+
 Rules:
 - Return ONLY the question text.
 - No markdown.
 - No preamble.
-- If topic is DSA, ask a clear problem statement (inputs/outputs) but do NOT provide solution.
-- If topic is HR, ask a behavioral question.
+- Keep it concise (2-8 lines).
+- Do not provide the solution.
+`;
+
+  return (await generateText(prompt)).trim();
+};
+
+export const generateFollowUpQuestion = async ({ role, topic, difficulty, mode, previousQuestion, answer, evaluation }) => {
+  const prompt = `
+You are an interviewer. Ask ONE follow-up question based on the candidate's previous answer.
+
+Context:
+- Role: ${role}
+- Mode: ${mode}
+- Topic: ${topic}
+- Target difficulty: ${difficulty}
+
+Previous question:
+${previousQuestion}
+
+Candidate answer:
+${answer}
+
+Evaluation summary (scores may be missing):
+${JSON.stringify(evaluation || {})}
+
+Rules:
+- Ask exactly ONE follow-up question.
+- The follow-up must probe depth, edge cases, tradeoffs, or correctness gaps.
+- Return ONLY the question text.
+- No markdown.
+- No preamble.
 `;
 
   return (await generateText(prompt)).trim();
 };
 
 export const evaluateAnswer = async ({ question, answer, topic }) => {
+  const t = String(topic || "").toUpperCase();
+  const criteriaHint =
+    t === "DSA"
+      ? "For DSA, judge problem understanding, algorithm choice, correctness, complexity, and edge cases."
+      : t === "SYSTEM_DESIGN"
+        ? "For system design, judge requirements clarity, architecture, scalability, tradeoffs, and bottlenecks."
+        : t === "HR"
+          ? "For HR, judge clarity, structure (STAR), ownership, impact, and reflection."
+          : "Judge technical correctness and clarity.";
+
   const prompt = `
 You are an expert interviewer evaluating a candidate.
 
@@ -170,6 +242,9 @@ Candidate answer:
 ${answer}
 
 Topic: ${topic}
+
+Guidance:
+${criteriaHint}
 
 Score each category from 0 to 10:
 - understanding

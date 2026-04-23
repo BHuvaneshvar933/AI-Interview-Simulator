@@ -21,6 +21,13 @@ const questionSchema = new mongoose.Schema(
     topic: { type: String, required: true },
     difficulty: { type: String, enum: ["easy", "medium", "hard"], required: true },
 
+    kind: {
+      type: String,
+      enum: ["PRIMARY", "FOLLOW_UP"],
+      default: "PRIMARY",
+    },
+    followUpOf: { type: mongoose.Schema.Types.ObjectId, ref: "Question" },
+
     question: { type: String, required: true },
     userAnswer: { type: String },
     evaluation: { type: evaluationSchema },

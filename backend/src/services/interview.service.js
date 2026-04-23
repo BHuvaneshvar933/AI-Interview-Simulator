@@ -1,6 +1,6 @@
 import Interview from "../models/interview.model.js";
 import Question from "../models/question.model.js";
-import { generateInsights, generateQuestion, evaluateAnswer } from "./ai.service.js";
+import { generateFollowUpQuestion, generateInsights, generateQuestion, evaluateAnswer } from "./ai.service.js";
 import { HttpError } from "../utils/httpError.js";
 
 const clampScore = (n) => {
@@ -20,6 +20,22 @@ const nextDifficultyFromTotal = (total) => {
   if (total >= 32) return "hard";
   if (total >= 22) return "medium";
   return "easy";
+};
+
+const bumpDifficulty = (difficulty) => {
+  if (difficulty === "easy") return "medium";
+  if (difficulty === "medium") return "hard";
+  return "hard";
+};
+
+const shouldFollowUp = ({ topic, total, askedInTopic }) => {
+  const t = String(topic || "").toUpperCase();
+  // Follow-ups are most valuable on strong answers, and should not spam.
+  if (askedInTopic >= 2) return false;
+  if (total < 30) return false;
+  // HR follow-ups can be useful but keep them rarer.
+  if (t === "HR") return total >= 34;
+  return true;
 };
 
 const normalizeTopics = (topics, mode) => {
@@ -236,20 +252,53 @@ export const submitAnswer = async ({ userId, interviewId, answer }) => {
     };
   }
 
-  const nextDifficulty = nextDifficultyFromTotal(total);
-  const nextTopic = pickNextTopic(interview);
-  const nextQuestionText = await generateQuestion({
-    role: interview.role,
-    topic: nextTopic,
-    difficulty: nextDifficulty,
-    mode: interview.mode,
-  });
+  const askedCounts = interview.askedTopicCounts || {};
+  const askedInTopic = askedCounts[q.topic] || 0;
+
+  // Adaptive next step:
+  // - Strong answer: ask a follow-up (deeper) in the same topic sometimes.
+  // - Weak answer: keep same topic but simplify.
+  // - Otherwise: rotate using weakest/least-asked topic logic.
+  let nextTopic = pickNextTopic(interview);
+  let nextDifficulty = nextDifficultyFromTotal(total);
+  let kind = "PRIMARY";
+  let followUpOf = null;
+
+  if (total < 16) {
+    nextTopic = q.topic;
+    nextDifficulty = "easy";
+  } else if (shouldFollowUp({ topic: q.topic, total, askedInTopic })) {
+    nextTopic = q.topic;
+    nextDifficulty = bumpDifficulty(q.difficulty);
+    kind = "FOLLOW_UP";
+    followUpOf = q._id;
+  }
+
+  const nextQuestionText =
+    kind === "FOLLOW_UP"
+      ? await generateFollowUpQuestion({
+          role: interview.role,
+          topic: nextTopic,
+          difficulty: nextDifficulty,
+          mode: interview.mode,
+          previousQuestion: q.question,
+          answer: q.userAnswer,
+          evaluation: q.evaluation,
+        })
+      : await generateQuestion({
+          role: interview.role,
+          topic: nextTopic,
+          difficulty: nextDifficulty,
+          mode: interview.mode,
+        });
 
   await Question.create({
     interviewId,
     index: nextIndex,
     topic: nextTopic,
     difficulty: nextDifficulty,
+    kind,
+    followUpOf,
     question: nextQuestionText,
   });
 
@@ -306,6 +355,8 @@ export const getInterviewSummary = async ({ userId, interviewId }) => {
       index: q.index,
       topic: q.topic,
       difficulty: q.difficulty,
+      kind: q.kind,
+      followUpOf: q.followUpOf,
       question: q.question,
       userAnswer: q.userAnswer,
       evaluation: q.evaluation,

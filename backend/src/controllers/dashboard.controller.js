@@ -1,48 +1,27 @@
 import { asyncHandler } from "../utils/asyncHandler.js";
-import Interview from "../models/interview.model.js";
-import Question from "../models/question.model.js";
+import { buildAnalytics } from "../services/analytics.service.js";
 
 export const dashboard = asyncHandler(async (req, res) => {
-  const userId = req.user._id;
-  const interviews = await Interview.find({ userId }).sort({ createdAt: -1 }).limit(50).lean();
-  const interviewIds = interviews.map((i) => i._id);
+  const data = await buildAnalytics({ userId: req.user._id, interviewLimit: 50 });
 
-  const questions = await Question.find({ interviewId: { $in: interviewIds } }).lean();
-
-  const topicAgg = {};
-  for (const q of questions) {
-    const topic = q.topic;
-    const total = q?.evaluation?.total;
-    if (typeof total !== "number") continue;
-    topicAgg[topic] ||= { sum: 0, count: 0, avg: 0 };
-    topicAgg[topic].sum += total;
-    topicAgg[topic].count += 1;
-  }
-  for (const t of Object.keys(topicAgg)) {
-    topicAgg[t].avg = topicAgg[t].sum / topicAgg[t].count; // out of 40
-  }
-
-  const topicList = Object.entries(topicAgg)
-    .map(([topic, s]) => ({ topic, avg: Math.round((s.avg / 40) * 100) }))
-    .sort((a, b) => a.avg - b.avg);
-
-  const weakAreas = topicList.slice(0, 3);
-  const strongAreas = topicList.slice(-3).reverse();
-
-  const completed = interviews.filter((i) => i.status === "COMPLETED");
-  const trend = completed
-    .slice(0, 10)
-    .reverse()
-    .map((i) => ({ interviewId: i._id, score: i.finalScore ?? null, endedAt: i.endedAt }));
+  const weakAreas = data.topicStats.slice(0, 3).map((t) => ({ topic: t.topic, avg: t.avgScore }));
+  const strongAreas = data.topicStats.slice(-3).reverse().map((t) => ({ topic: t.topic, avg: t.avgScore }));
 
   res.json({
-    totals: {
-      interviews: interviews.length,
-      completed: completed.length,
-    },
+    totals: data.totals,
     weakAreas,
     strongAreas,
-    trend,
-    suggestedNextTopics: weakAreas.map((w) => w.topic),
+    trend: data.trend.slice(-10),
+    rubric: {
+      understanding: Math.round(data.rubric.understanding * 10) / 10,
+      approach: Math.round(data.rubric.approach * 10) / 10,
+      optimization: Math.round(data.rubric.optimization * 10) / 10,
+      communication: Math.round(data.rubric.communication * 10) / 10,
+    },
+    suggestedNextTopics: data.suggestions.weakTopics,
+    suggestedFocus: {
+      dimension: data.suggestions.weakestDimension,
+      advice: data.suggestions.advice,
+    },
   });
 });
